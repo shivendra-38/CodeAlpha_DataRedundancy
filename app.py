@@ -1,17 +1,30 @@
 import hashlib
+import re
+
 import mysql.connector
-from flask import Flask, request, render_template_string
+from mysql.connector import Error
+from flask import Flask, request, render_template_string, redirect, url_for, flash
 
 app = Flask(__name__)
+app.secret_key = "CHANGE_THIS_TO_A_RANDOM_SECRET_KEY"
 
-# Azure Cloud MySQL Database connection
-db = mysql.connector.connect(
-    host="codealpha-shivendra-db.mysql.database.azure.com",
-    user="codealphaadmin",
-    password="Admin@1234",
-    database="codealpha_cloud"
-)
-cursor = db.cursor()
+# 1. Replace the host with your Azure MySQL server name.
+# 2. Replace the password with your NEW MySQL password.
+# Do not include https:// in the host.
+DB_CONFIG = {
+    "host": "codealpha-shivendra-db.mysql.database.azure.com",
+    "user": "codealphaadmin",
+    "password": "Admin@1234",
+    "database": "codealpha_cloud",
+    "port": 3306,
+    "connection_timeout": 10,
+    "ssl_disabled": False,
+}
+
+
+def get_db_connection():
+    return mysql.connector.connect(**DB_CONFIG)
+
 
 HTML_PAGE = """
 <!DOCTYPE html>
@@ -20,137 +33,38 @@ HTML_PAGE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cloud Data Redundancy Removal System | Azure</title>
-    <link href="https://googleapis.com" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
-        body {
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-            color: #f8fafc;
-            min-height: 100vh;
-            padding: 40px 20px;
-        }
-        .container { max-width: 820px; margin: auto; }
-        .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 24px;
-            flex-wrap: wrap;
-            gap: 12px;
-        }
-        .header h1 { font-size: 24px; font-weight: 700; color: #ffffff; }
-        .header p { font-size: 13px; color: #94a3b8; margin-top: 4px; }
-        .cloud-badge {
-            background: rgba(14, 165, 233, 0.15);
-            border: 1px solid rgba(56, 189, 248, 0.4);
-            color: #38bdf8;
-            padding: 8px 14px;
-            border-radius: 999px;
-            font-size: 12px;
-            font-weight: 600;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .dot { height: 8px; width: 8px; background: #22c55e; border-radius: 50%; display: inline-block; box-shadow: 0 0 8px #22c55e; }
-        
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 16px;
-            margin-bottom: 24px;
-        }
-        .stat-card {
-            background: rgba(30, 41, 59, 0.8);
-            border: 1px solid #334155;
-            padding: 18px;
-            border-radius: 12px;
-        }
-        .stat-label { font-size: 12px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
-        .stat-value { font-size: 24px; font-weight: 700; color: #f8fafc; margin-top: 6px; }
-        
-        .card {
-            background: rgba(30, 41, 59, 0.85);
-            border: 1px solid #334155;
-            border-radius: 16px;
-            padding: 28px;
-            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
-            margin-bottom: 24px;
-        }
-        .card-title { font-size: 16px; font-weight: 600; margin-bottom: 18px; color: #e2e8f0; }
-        
-        .form-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr auto;
-            gap: 12px;
-        }
-        @media (max-width: 680px) { .form-grid { grid-template-columns: 1fr; } }
-        
-        input {
-            background: #0f172a;
-            border: 1px solid #475569;
-            color: #ffffff;
-            padding: 12px 16px;
-            border-radius: 8px;
-            font-size: 14px;
-            outline: none;
-            transition: border 0.2s;
-        }
-        input:focus { border-color: #38bdf8; }
-        input::placeholder { color: #64748b; }
-        
-        button {
-            background: linear-gradient(135deg, #0284c7, #2563eb);
-            color: white;
-            border: none;
-            padding: 12px 22px;
-            border-radius: 8px;
-            font-size: 14px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: opacity 0.2s;
-            white-space: nowrap;
-        }
-        button:hover { opacity: 0.9; }
-        
-        .alert {
-            margin-top: 16px;
-            padding: 14px 16px;
-            border-radius: 8px;
-            font-size: 14px;
-            font-weight: 500;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-        .success { background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); color: #4ade80; }
-        .rejected { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; }
-        
-        table { width: 100%; border-collapse: collapse; }
-        th {
-            text-align: left;
-            padding: 12px 14px;
-            font-size: 12px;
-            text-transform: uppercase;
-            color: #94a3b8;
-            border-bottom: 1px solid #334155;
-        }
-        td {
-            padding: 14px;
-            font-size: 14px;
-            color: #e2e8f0;
-            border-bottom: 1px solid #1e293b;
-        }
-        tr:hover td { background: rgba(51, 65, 85, 0.3); }
-        .status-pill {
-            background: rgba(34, 197, 94, 0.15);
-            color: #4ade80;
-            padding: 4px 10px;
-            border-radius: 999px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-        .empty-state { text-align: center; padding: 30px; color: #64748b; font-size: 14px; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, sans-serif; }
+        body { background: linear-gradient(135deg,#0f172a,#1e293b); color:#f8fafc; min-height:100vh; padding:40px 20px; }
+        .container { max-width:860px; margin:auto; }
+        .header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; flex-wrap:wrap; gap:12px; }
+        .header h1 { font-size:24px; color:#fff; }
+        .header p { font-size:13px; color:#94a3b8; margin-top:4px; }
+        .cloud-badge { background:rgba(14,165,233,.15); border:1px solid rgba(56,189,248,.4); color:#38bdf8; padding:8px 14px; border-radius:999px; font-size:12px; font-weight:600; }
+        .stats-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
+        .stat-card,.card { background:rgba(30,41,59,.85); border:1px solid #334155; border-radius:12px; padding:20px; }
+        .stat-label { font-size:12px; color:#94a3b8; text-transform:uppercase; }
+        .stat-value { font-size:24px; font-weight:700; margin-top:6px; }
+        .card { border-radius:16px; padding:28px; margin-bottom:24px; }
+        .card-title { font-size:16px; font-weight:600; margin-bottom:18px; }
+        .form-grid { display:grid; grid-template-columns:1fr 1fr auto; gap:12px; }
+        @media(max-width:680px) { .form-grid { grid-template-columns:1fr; } }
+        input { background:#0f172a; border:1px solid #475569; color:#fff; padding:12px 16px; border-radius:8px; font-size:14px; min-width:0; }
+        input:focus { outline:1px solid #38bdf8; }
+        .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; border:0; padding:12px 22px; border-radius:8px; font-weight:600; cursor:pointer; }
+        .btn-delete { background:rgba(239,68,68,.15); color:#f87171; border:1px solid rgba(239,68,68,.3); padding:6px 12px; border-radius:6px; cursor:pointer; }
+        .alert { margin-top:16px; padding:14px 16px; border-radius:8px; font-size:14px; }
+        .success { background:rgba(34,197,94,.15); border:1px solid rgba(34,197,94,.4); color:#4ade80; }
+        .rejected,.error { background:rgba(239,68,68,.15); border:1px solid rgba(239,68,68,.4); color:#f87171; }
+        .table-wrap { overflow-x:auto; }
+        table { width:100%; border-collapse:collapse; }
+        th,td { text-align:left; padding:12px 14px; border-bottom:1px solid #334155; font-size:14px; }
+        th { color:#94a3b8; font-size:12px; text-transform:uppercase; }
+        .status-pill { background:rgba(34,197,94,.15); color:#4ade80; padding:4px 10px; border-radius:999px; font-size:12px; }
+        .empty-state { text-align:center; padding:30px; color:#94a3b8; }
     </style>
 </head>
 <body>
@@ -158,11 +72,9 @@ HTML_PAGE = """
     <div class="header">
         <div>
             <h1>Cloud Data Redundancy System</h1>
-            <p>SHA-256 Cryptographic Deduplication & Validation Engine</p>
+            <p>Strict Name &amp; Email Deduplication Engine (SHA-256)</p>
         </div>
-        <div class="cloud-badge">
-            <span class="dot"></span> Azure Cloud MySQL Active
-        </div>
+        <div class="cloud-badge">● Azure Cloud MySQL</div>
     </div>
 
     <div class="stats-grid">
@@ -171,54 +83,52 @@ HTML_PAGE = """
             <div class="stat-value">{{ records|length }}</div>
         </div>
         <div class="stat-card">
-            <div class="stat-label">Hashing Algorithm</div>
-            <div class="stat-value" style="font-size: 20px; color: #38bdf8;">SHA-256</div>
+            <div class="stat-label">Deduplication Mode</div>
+            <div class="stat-value" style="font-size:18px;color:#38bdf8;">Strict (Name OR Email)</div>
         </div>
         <div class="stat-card">
-            <div class="stat-label">Duplicate Protection</div>
-            <div class="stat-value" style="font-size: 20px; color: #4ade80;">Enabled</div>
+            <div class="stat-label">Cloud Database</div>
+            <div class="stat-value" style="font-size:18px;color:#4ade80;">Azure MySQL</div>
         </div>
     </div>
 
     <div class="card">
-        <div class="card-title">Ingest & Validate New Record</div>
-        <form method="POST" class="form-grid">
-            <input type="text" name="name" placeholder="Full Name (e.g. Shivendra Mahto)" required>
-            <input type="text" name="email" placeholder="Email Address (e.g. user@domain.com)" required>
-            <button type="submit">Validate & Store</button>
+        <div class="card-title">Ingest &amp; Validate New Record</div>
+        <form method="POST" action="{{ url_for('index') }}" class="form-grid">
+            <input type="text" name="name" placeholder="Full Name" maxlength="255" required>
+            <input type="email" name="email" placeholder="Email Address" maxlength="320" required>
+            <button type="submit" class="btn-primary">Validate &amp; Store</button>
         </form>
-
-        {% if message %}
-            <div class="alert {{ status_class }}">
-                <span>{{ "✓" if status_class == "success" else "✕" }}</span>
-                <span>{{ message }}</span>
-            </div>
-        {% endif %}
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% for category, message in messages %}
+            <div class="alert {{ category }}">{{ message }}</div>
+          {% endfor %}
+        {% endwith %}
     </div>
 
     <div class="card">
         <div class="card-title">Azure Cloud Database — Verified Entries</div>
         {% if records %}
+        <div class="table-wrap">
         <table>
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>Full Name</th>
-                    <th>Email Address</th>
-                    <th>Validation Status</th>
-                </tr>
-            </thead>
+            <thead><tr><th>ID</th><th>Full Name</th><th>Email Address</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
-                {% for row in records %}
+            {% for row in records %}
                 <tr>
-                    <td style="color: #94a3b8;">#{{ row[0] }}</td>
-                    <td style="font-weight: 500;">{{ row[1] }}</td>
-                    <td style="color: #cbd5e1;">{{ row[2] }}</td>
+                    <td>#{{ row[0] }}</td>
+                    <td>{{ row[1] }}</td>
+                    <td>{{ row[2] }}</td>
                     <td><span class="status-pill">✓ {{ row[3] }}</span></td>
+                    <td>
+                        <form method="POST" action="{{ url_for('delete_record', record_id=row[0]) }}" onsubmit="return confirm('Delete this record?');">
+                            <button type="submit" class="btn-delete">Delete</button>
+                        </form>
+                    </td>
                 </tr>
-                {% endfor %}
+            {% endfor %}
             </tbody>
         </table>
+        </div>
         {% else %}
         <div class="empty-state">No records stored in Azure Cloud yet. Add your first unique entry above!</div>
         {% endif %}
@@ -228,37 +138,103 @@ HTML_PAGE = """
 </html>
 """
 
+
 def generate_hash(name, email):
-    clean_string = f"{name.strip().lower()}|{email.strip().lower()}"
-    return hashlib.sha256(clean_string.encode('utf-8')).hexdigest()
+    value = f"{name.strip().lower()}|{email.strip().lower()}"
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def valid_email(email):
+    return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email))
+
 
 @app.route("/", methods=["GET", "POST"])
 def index():
-    message = ""
-    status_class = ""
     if request.method == "POST":
-        name = request.form.get("name", "")
-        email = request.form.get("email", "")
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
 
-        if not name.strip() or "@" not in email:
-            message = f"Rejected (False Positive / Invalid Format): '{name}' | '{email}'"
-            status_class = "rejected"
-        else:
-            record_hash = generate_hash(name, email)
-            cursor.execute("SELECT id FROM verified_records WHERE record_hash = %s", (record_hash,))
-            if cursor.fetchone():
-                message = f"Rejected (Redundant Data Detected): '{email.strip()}' already exists in Azure Cloud!"
-                status_class = "rejected"
+        if not name or len(name) > 255 or not valid_email(email):
+            flash("Please enter a valid name and email address.", "rejected")
+            return redirect(url_for("index"))
+
+        try:
+            db = get_db_connection()
+            cursor = db.cursor()
+
+            cursor.execute(
+                """
+                SELECT full_name, email
+                FROM verified_records
+                WHERE LOWER(full_name) = %s OR LOWER(email) = %s
+                LIMIT 1
+                """,
+                (name.lower(), email),
+            )
+            existing = cursor.fetchone()
+
+            if existing:
+                if existing[0].lower() == name.lower() and existing[1].lower() == email:
+                    reason = "Both name and email already exist."
+                elif existing[0].lower() == name.lower():
+                    reason = f"Name '{name}' already exists."
+                else:
+                    reason = f"Email '{email}' already exists."
+                flash(f"Rejected (Redundant Data): {reason}", "rejected")
             else:
-                sql = "INSERT INTO verified_records (record_hash, full_name, email) VALUES (%s, %s, %s)"
-                cursor.execute(sql, (record_hash, name.strip(), email.strip().lower()))
+                record_hash = generate_hash(name, email)
+                cursor.execute(
+                    """
+                    INSERT INTO verified_records (record_hash, full_name, email)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (record_hash, name, email),
+                )
                 db.commit()
-                message = f"Success (Unique & Verified): '{name.strip()}' securely stored in Azure Cloud!"
-                status_class = "success"
+                flash(f"Success: '{name}' securely stored.", "success")
 
-    cursor.execute("SELECT id, full_name, email, status FROM verified_records ORDER BY id DESC")
-    records = cursor.fetchall()
-    return render_template_string(HTML_PAGE, message=message, status_class=status_class, records=records)
+            cursor.close()
+            db.close()
+
+        except (Error, RuntimeError):
+            app.logger.exception("Database operation failed")
+            flash("Database error. Check Azure server name, login, firewall, and table.", "error")
+
+        return redirect(url_for("index"))
+
+    records = []
+    try:
+        db = get_db_connection()
+        cursor = db.cursor()
+        cursor.execute(
+            "SELECT id, full_name, email, status FROM verified_records ORDER BY id DESC"
+        )
+        records = cursor.fetchall()
+        cursor.close()
+        db.close()
+    except (Error, RuntimeError):
+        app.logger.exception("Could not load records")
+        flash("Could not connect to Azure MySQL. Check database settings.", "error")
+
+    return render_template_string(HTML_PAGE, records=records)
+
+
+@app.route("/delete/<int:record_id>", methods=["POST"])
+def delete_record(record_id):
+    try:
+        db = get_db_connection()
+        cursor = db.cursor()
+        cursor.execute("DELETE FROM verified_records WHERE id = %s", (record_id,))
+        db.commit()
+        cursor.close()
+        db.close()
+        flash("Record deleted successfully.", "success")
+    except (Error, RuntimeError):
+        app.logger.exception("Delete operation failed")
+        flash("Could not delete the record. Check the database connection.", "error")
+
+    return redirect(url_for("index"))
+
 
 if __name__ == "__main__":
     app.run(debug=True)
