@@ -1,7 +1,10 @@
 import hashlib
 import mysql.connector
+from flask import Flask, request, render_template_string
 
-# 1. MySQL Database se Connect Karein
+app = Flask(__name__)
+
+# Database connection
 db = mysql.connector.connect(
     host="localhost",
     user="root",
@@ -10,36 +13,77 @@ db = mysql.connector.connect(
 )
 cursor = db.cursor()
 
+HTML_PAGE = """
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Data Redundancy Removal System</title>
+    <style>
+        body { font-family: Arial; background: #f4f6f9; padding: 40px; }
+        .box { max-width: 500px; margin: auto; background: white; padding: 25px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        input { width: 100%; padding: 10px; margin: 8px 0; box-sizing: border-box; }
+        button { width: 100%; padding: 10px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; }
+        .msg { padding: 12px; margin-top: 15px; border-radius: 5px; font-weight: bold; }
+        .success { background: #d4edda; color: #155724; }
+        .rejected { background: #f8d7da; color: #721c24; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
+    </style>
+</head>
+<body>
+<div class="box">
+    <h2>Cloud Data Redundancy System</h2>
+    <form method="POST">
+        <input type="text" name="name" placeholder="Enter Full Name" required>
+        <input type="text" name="email" placeholder="Enter Email Address" required>
+        <button type="submit">Validate & Store Data</button>
+    </form>
+    {% if message %}
+        <div class="msg {{ status_class }}">{{ message }}</div>
+    {% endif %}
+    <h3>Verified Unique Records in Database:</h3>
+    <table>
+        <tr><th>ID</th><th>Name</th><th>Email</th><th>Status</th></tr>
+        {% for row in records %}
+        <tr><td>{{ row[0] }}</td><td>{{ row[1] }}</td><td>{{ row[2] }}</td><td>{{ row[3] }}</td></tr>
+        {% endfor %}
+    </table>
+</div>
+</body>
+</html>
+"""
+
 def generate_hash(name, email):
-    # Extra spaces aur capital letters hata kar ek unique hash banayein
     clean_string = f"{name.strip().lower()}|{email.strip().lower()}"
     return hashlib.sha256(clean_string.encode('utf-8')).hexdigest()
 
-def add_record(name, email):
-    # Validation: Empty naam ya galat email (False Positive) ko rokein
-    if not name.strip() or "@" not in email:
-        print(f"[REJECTED - False Positive/Invalid]: '{name}' | '{email}'")
-        return
+@app.route("/", methods=["GET", "POST"])
+def index():
+    message = ""
+    status_class = ""
+    if request.method == "POST":
+        name = request.form.get("name", "")
+        email = request.form.get("email", "")
 
-    record_hash = generate_hash(name, email)
+        if not name.strip() or "@" not in email:
+            message = f"REJECTED (False Positive / Invalid Data): '{name}' | '{email}'"
+            status_class = "rejected"
+        else:
+            record_hash = generate_hash(name, email)
+            cursor.execute("SELECT id FROM verified_records WHERE record_hash = %s", (record_hash,))
+            if cursor.fetchone():
+                message = f"REJECTED (Redundant Data): '{email.strip()}' pehle se database mein hai!"
+                status_class = "rejected"
+            else:
+                sql = "INSERT INTO verified_records (record_hash, full_name, email) VALUES (%s, %s, %s)"
+                cursor.execute(sql, (record_hash, name.strip(), email.strip().lower()))
+                db.commit()
+                message = f"SUCCESS (Unique & Verified): {name.strip()} ko database mein add kar diya gaya!"
+                status_class = "success"
 
-    # Check karein ki yeh data pehle se database mein hai ya nahi
-    cursor.execute("SELECT id FROM verified_records WHERE record_hash = %s", (record_hash,))
-    if cursor.fetchone():
-        print(f"[REJECTED - Redundant Data]: Duplicate entry for {email.strip()}")
-        return
+    cursor.execute("SELECT id, full_name, email, status FROM verified_records ORDER BY id DESC")
+    records = cursor.fetchall()
+    return render_template_string(HTML_PAGE, message=message, status_class=status_class, records=records)
 
-    # Sirf Unique aur Verified data database mein dalein
-    sql = "INSERT INTO verified_records (record_hash, full_name, email) VALUES (%s, %s, %s)"
-    cursor.execute(sql, (record_hash, name.strip(), email.strip().lower()))
-    db.commit()
-    print(f"[SUCCESS - Unique & Verified]: Added {name.strip()} ({email.strip().lower()})")
-
-# --- Testing ---
 if __name__ == "__main__":
-    print("--- Starting Data Redundancy Validation ---\n")
-    add_record("Sonal Kumar", "sonal@example.com")           # Unique -> Insert hoga
-    add_record("Sonal Kumar", "sonal@example.com")           # Exact Duplicate -> Reject hoga
-    add_record("  SONAL KUMAR ", "SONAL@EXAMPLE.COM")        # Formatting Duplicate -> Reject hoga
-    add_record("", "invalid-email")                          # Invalid Data -> Reject hoga
-    add_record("Rahul Verma", "rahul@example.com")           # Naya Unique -> Insert hoga
+    app.run(debug=True)
